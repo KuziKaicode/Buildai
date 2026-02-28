@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Voxel Hand Builder</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    body { margin: 0; overflow: hidden; background: #1a1a1a; }
+    #video-input { position: absolute; width: 160px; height: 120px; border: 2px solid #555; bottom: 10px; left: 10px; transform: scaleX(-1); border-radius: 8px; }
+    #status { position: absolute; top: 20px; width: 100%; text-align: center; color: #ffcc00; font-family: 'Courier New', monospace; font-size: 1.5rem; text-shadow: 2px 2px #000; }
+  </style>
+</head>
+<body>
+  <div id="status">INITIALIZING CAMERA...</div>
+  <video id="video-input"></video>
+
+  <script>
+    // --- SCENE SETUP ---
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const light = new THREE.PointLight(0xffffff, 1, 100);
+    light.position.set(5, 5, 5);
+    scene.add(light, new THREE.AmbientLight(0x404040));
+
+    // --- VOXEL HAND (THE CURSOR) ---
+    const voxelHand = new THREE.Group();
+    const palmVoxel = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 0.2), new THREE.MeshPhongMaterial({color: 0xffdbac}));
+    voxelHand.add(palmVoxel);
+    scene.add(voxelHand);
+
+    // --- THE CLUB ---
+    const clubGroup = new THREE.Group();
+    clubGroup.position.x = -2; // Keep the club to the left so the hand has room
+    scene.add(clubGroup);
+    const blocks = [];
+    const clubMat = new THREE.MeshPhongMaterial({ color: 0x5C4033 });
+
+    function addVoxel() {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.7), clubMat);
+        b.position.y = blocks.length * 0.42;
+        clubGroup.add(b);
+        blocks.push(b);
+    }
+    addVoxel();
+
+    // --- MEDIAPIPE LOGIC ---
+    const videoElement = document.getElementById('video-input');
+    const statusText = document.getElementById('status');
+    let lastAction = 0;
+
+    function onResults(results) {
+      if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+          statusText.innerText = "SHOW YOUR HAND 🤚";
+          return;
+      }
+      
+      const hand = results.multiHandLandmarks[0];
+      
+      // 1. Move the Voxel Hand Cursor
+      // Note: We mirror the X-axis (1 - hand[0].x) to match natural movement
+      voxelHand.position.x = ((1 - hand[0].x) - 0.5) * 10;
+      voxelHand.position.y = (-(hand[0].y) + 0.5) * 8;
+      voxelHand.rotation.z = (hand[0].x - hand[9].x) * 5; // Slight tilt
+
+      // 2. Gesture Detection
+      const thumb = hand[4];
+      const index = hand[8];
+      const middle = hand[12];
+      const pinchDist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
+      const now = Date.now();
+
+      if (now - lastAction > 700) {
+          // 🤏 BUILD
+          if (pinchDist < 0.04) {
+              addVoxel();
+              statusText.innerText = "🤏 VOXEL ADDED";
+              lastAction = now;
+          }
+          // 👆 DELETE (Index up, Middle down)
+          else if (index.y < thumb.y - 0.1 && middle.y > thumb.y) {
+              if (blocks.length > 1) {
+                  clubGroup.remove(blocks.pop());
+                  statusText.innerText = "👆 VOXEL REMOVED";
+                  lastAction = now;
+              }
+          }
+      }
+
+      // 🤚 ROTATE (Palm open)
+      if (middle.y < thumb.y - 0.05) {
+          clubGroup.rotation.y += 0.05;
+          statusText.innerText = "🤚 SPINNING CLUB";
+      }
+    }
+
+    const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+    hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+    hands.onResults(onResults);
+
+    const cam = new Camera(videoElement, {
+      onFrame: async () => { await hands.send({image: videoElement}); },
+      width: 640, height: 480
+    });
+    cam.start();
+
+    camera.position.z = 8;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
